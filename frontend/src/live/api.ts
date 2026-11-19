@@ -10,6 +10,29 @@ export type Club = {
   clubTypeCode: string;
   districtId: string;
 };
+export type ContactVisibility = {
+  email: boolean;
+  website: boolean;
+  socialLinks: boolean[];
+};
+export type ManagedClub = Club & {
+  logoAssetId: string | null;
+  description: string | null;
+  contactEmail: string | null;
+  website: string | null;
+  socialLinks: string[];
+  contactVisibility: ContactVisibility;
+  status: string;
+  version: number;
+};
+export type ClubPatch = {
+  version: number;
+  name?: string;
+  description?: string | null;
+  contactEmail?: string | null;
+  website?: string | null;
+  contactVisibility?: ContactVisibility;
+};
 export type Join = {
   id: string;
   applicant: { id: string; name: string; callName: string };
@@ -146,6 +169,35 @@ export function createApi(fetcher: typeof fetch = fetch) {
       const result = await request<T>(path, "POST", body, key);
       mutations.succeeded(path, key);
       return result;
+    },
+    async managedClubs() {
+      const first = await request<Page<ManagedClub>>("/organization-overview?pageSize=100");
+      const clubs = [...first.items];
+      for (let page = first.page + 1; clubs.length < first.total; page++) {
+        const next = await request<Page<ManagedClub>>(`/organization-overview?pageSize=100&page=${page}`);
+        if (!next.items.length) throw new ApiError(0, "社團清單已變更，請重新整理權限。");
+        clubs.push(...next.items);
+      }
+      return clubs;
+    },
+    async managedClub(id: string) {
+      const result = await request<{ projection: string; data: ManagedClub }>(`/clubs/${encodeURIComponent(id)}?view=managed`);
+      const data = result.data;
+      // A public projection must never be promoted into editable contact data.
+      if (result.projection !== "managed" || data?.id !== id ||
+          !Number.isInteger(data.version) ||
+          !("contactEmail" in data) || !("website" in data) ||
+          !Array.isArray(data.socialLinks) ||
+          typeof data.contactVisibility?.email !== "boolean" ||
+          typeof data.contactVisibility?.website !== "boolean" ||
+          !Array.isArray(data.contactVisibility?.socialLinks) ||
+          data.contactVisibility.socialLinks.length !== data.socialLinks.length) {
+        throw new ApiError(403, "沒有可編輯的社團管理資料，請重新整理權限。");
+      }
+      return data;
+    },
+    async updateClub(id: string, body: ClubPatch) {
+      return request<ManagedClub>(`/clubs/${encodeURIComponent(id)}`, "PATCH", body);
     },
     async updateProfile(body: {
       version: number;

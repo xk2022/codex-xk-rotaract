@@ -230,3 +230,14 @@
     align-items: stretch;
   }
 }
+.live-organization-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.live-organization > label {
+  max-width: 600px;
+}

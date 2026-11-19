@@ -1,3 +1,85 @@
+# R6 會員／社團／有效權限：第一批實際串接交付
+
+查核日期：2026-11-19（UTC）。**任務狀態：完成（限本次授權的第一批本地串接與合成驗收）；合併、PR、正式部署均未執行。**
+
+## 本次授權、版本與責任
+
+使用者於本次對話明確確認啟動 R6，授權沿用既有登入與 API，讓社秘選擇有權管理的社團，修改介紹、聯絡與公開設定，並驗證持久化、跨社拒絕、撤權與競爭草稿。此新授權取代下方 2026-11-13「取消實作／只交接」的歷史狀態；不擴大到整個 R6 或產品全部功能。
+
+- 功能分支：`feat/R6-live-club-management`；基底 `origin/main`：`e3b8d3b678635541c157e4dd12aba46f57656fb0`。
+- 遠端 `develop`：`0ab8f9aa885a397dd318331648538971105a84f6`。`git rev-list --left-right --count origin/main...origin/develop` 為 `18 1`；main 含 R6 派工包、前後端品質檢查與安全修補，develop 獨有回報文件提交。以 main 建功能分支，未合併 main/develop，也未退回 develop 的舊依賴。
+- 主代理統一處理 Git、資源、fixture、驗證及本文件；前端代理唯一修改 `src/live/**`；品質代理唯一修改組織瀏覽器腳本；獨立審查者未實作其審查的功能。
+- 已讀本 Repo AGENTS、README、TEAM、需求／角色矩陣、前後端說明、OpenAPI 與 R1/R2/R5/R6 交接。`/workspace/codex` 不存在，共用 Repo 的 AGENTS/USER/roles/HANDOFF 未能讀取，依本地規範執行。
+- 主要來源為本文件與本次使用者指示。GitHub Issue 查重命令 `gh issue list --repo xk2022/codex-xk-rotaract --state all --limit 100 --json number,title,state,url` 回覆 API `Forbidden`，未能確認主要 Issue，未重複建單；待 GitHub API 存取恢復後回填既有任務。Git fetch 可用不代表 Issue API 可用。
+- 未建立日曆事件：本次未要求排程；舊文件候選里程碑不視為已同步。
+
+## 實際變更與 API 對照
+
+| 檔案 | 實際行為 |
+| --- | --- |
+| `frontend/src/live/api.ts`、`api.test.ts` | 讀完 `/organization-overview` 所有分頁；`/clubs/{id}?view=managed` 必須為完整 managed 投影才編輯；既有 Cookie/CSRF 下 PATCH version 與實際變更欄位，409 不自動重送。 |
+| `frontend/src/live/OrganizationSettings.tsx` | 伺服器允許的社團選單、職務及任期、介紹／社團 Email／網站／兩項聯絡公開設定；具既有權限者亦可改名稱。未修改的名稱與未顯示的社群連結不送出、不清空。 |
+| `frontend/src/live/organizationModel.ts`、`.test.ts` | dirty 欄位 PATCH；409 明確讀取最新後只重套本人修改欄位，公開旗標逐欄合併，保留最新社群連結與公開設定。有效期為 startsAt <= now < endsAt。 |
+| `frontend/src/live/LiveWorkspace.tsx`、`live.css` | 組織入口、操作前／明確刷新／視窗返回的 `/me` 刷新；撤權即移除舊管理資料；名冊社團篩選、刷新清舊詳情，拒絕過期詳情回應。保留多社籍 clubs[]、帳號流程與展示模式分離入口。 |
+| `frontend/scripts/browser-live-organization.mjs` | 真實 HTTPS 雙社驗收、合法授撤、409、草稿離頁保護、社群設定、名冊隱私、360px；另列 overview 網路故障注入。 |
+
+「公開設定」依現有 `ClubPatch` 為社團 Email／網站公開旗標；社群連結沿用現值與公開旗標。本批不新增電話、地址、整社 is_public 開關、社徽上傳、停復用或角色授予 UI。未改後端、OpenAPI、package/lockfile、Secrets、安全政策或正式設定；權限一律由真實 Session、有效角色與後端逐請求判斷。
+
+## 本次實測結果（2026-11-19 UTC）
+
+所有下列結果均為本次實際執行，不沿用歷史勾選。原始 log 位於 `/workspace/r6-runtime/`，不提交憑證、storage state、trace 或會員截圖。
+
+| 驗收 | 結果與證據 |
+| --- | --- |
+| 本社可改與重新登入持久化 | **通過**：A 扶青社、B 扶輪社各一位社秘，均透過 UI PATCH 自社介紹；A 同時改 Email／網站及公開設定。API 讀回、頁面 reload、登出重新登入仍一致，版本與成功回應相符；公開投影省略未公開網站。 |
+| 他社無法代改 | **通過**：社秘 A 對存在的 B/C managed GET 與 PATCH 均 403；社秘 B 對 A 同樣 403。可管理清單不含越權社團。合法社長可切換 A/B，表單名稱／版本吻合所選社團。 |
+| 撤權即失去管理權 | **通過**：腳本以真 API 註冊新合成會員→社長核准入社→授 `club_manager`（permissions=[]）→開啟草稿→合法撤權。下一次 PATCH 與重試均 403，managed GET 403，最新 `/me` 無該角色、overview 無範圍，既有資料未被草稿改寫。未偽造 MFA。 |
+| 同時編輯保留草稿 | **通過**：兩個有權 Session 讀同 version，社長先改網站與網站公開旗標，社秘儲存得到真實 409；原介紹／Email 公開旗標草稿保留，未自動重送。明確「讀取最新並保留草稿」後採新 version，只送本人 dirty 欄位，保住另一人的網站、網站公開旗標與非空社群連結／旗標。 |
+| 撤權加網路故障 | **通過（故障注入另列）**：只對 overview 請求 `route.abort("failed")`，不回傳假 JSON；`/me` 及所有授權／資料仍為真後端。確認撤權後即移除表單及草稿，即使 overview 斷線；恢復網路後 overview 200、total=0。 |
+| 名冊與畫面回歸 | **通過**：會員隱藏 Email 後重新整理名冊，舊詳情清除、新詳情省略 Email/電話；列表無私人聯絡；切 B 的合法會員搜尋維持 200。active tab 點擊不取消離頁草稿確認。360px 無水平溢出、無 browser pageerror。 |
+
+實際命令與證據：
+
+- `python3 docs/api/validate_contract.py`：通過，141 operations、158 closed schemas、1484 examples；僅靜態驗證。
+- `npm run test:coverage`：19 檔、196 項通過。新增 3 API + 9 模型測試；UI 的瀏覽器測試不計入 Vitest coverage。
+- `npm run lint`、`npm run build`、`git diff --check`、`node --check scripts/browser-live-organization.mjs`：通過。
+- `CORE_TEST_ALLOW_RESET=true mvn --batch-mode verify`（完整環境見下方）：PostgreSQL 17，114 項通過、0 失敗／錯誤／跳過；Checkstyle、JaCoCo 產物已產生。log：`/workspace/r6-runtime/backend-verify.log`。
+- `npm run test:browser:live`：真實 HTTPS 註冊／登入／入社／核准／名冊／360px 通過；log：`browser-live.log`。
+- `npm run test:browser:live:account`：真實帳號／隱私／草稿／密碼失敗保留 Session／Email/電話輪替／舊新識別／一次代號／360px 通過；log：`browser-account.log`。
+- `node scripts/browser-live-organization.mjs`：上述 R6 全部通過；log：`browser-organization.log`。初跑因包裹 select/textarea 的 label 含內容而 exact selector 逾時，修正測試定位後完整重跑 exit 0；未掩蓋產品錯誤或降低斷言。
+
+## 驗證環境與重跑前提
+
+使用新建 Docker `r6-postgres`、PostgreSQL 17。`r6_live_test` 只供合成 live fixture；`r6_backend_test` 只供可重設的整合測試，兩者分離，不動舊容器與正式資料。
+
+環境主機僅有 JRE，且歷史 `backend/target` 為其他擁有者無法寫入，因此從已存在 Maven 3.9.11／Temurin21 映像取工具至 `/workspace/r6-runtime`，將相同 `backend/{pom.xml,src,config}` 複製至獨立 `backend-build`，OpenAPI 指向本 checkout，以該副本建置並執行114項測試。未使用歷史 jar 充當本輪服務；先以本輪原始碼重新 package，再啟動真 API。Maven 使用系統 CA trust store，未關閉 TLS 驗證；初次 JRE 編譯與獨立 JDK 套件解析失敗，配置完整 JDK／系統 CA 後重跑成功。
+
+實際 Maven 環境為 `JAVA_HOME=/workspace/r6-runtime/jdk`、`MAVEN_OPTS=-Djavax.net.ssl.trustStore=/etc/ssl/certs/java/cacerts`、`-s /workspace/r6-runtime/maven-settings.xml`（獨立 cache）；整合測試以 `DATABASE_URL=jdbc:postgresql://127.0.0.1:55433/r6_backend_test CORE_TEST_ALLOW_RESET=true` 執行，未啟用 local profile。live API 以另一 DB、既有 local profile 與臨時隨機設定啟動；前端 `VITE_API_MODE=live`、本地 TLS、`https://localhost:5173/` 同源代理。
+
+初始 fixture：local seed 建 A 與合法社長；僅在此全新合成 DB 初始化 B（ROTARY）、C（無權對照）及社長 B 初始職務。兩位社秘再以真實註冊、入社核准、授權 API 建立；撤權案例新會員也全走 API。無真實姓名／信箱／正式資料、無 MFA bypass；Email 全為 example.test。初始 DB bootstrap 不宣稱是新增社團 UI 或高權 API 驗收。
+
+新腳本輸入：`BASE_URL` 本地 HTTPS、`CHROMIUM_PATH`（本次 `/usr/bin/chromium`）、`LIVE_ALLOW_SYNTHETIC_FIXTURES=true`、`LIVE_REVIEWER_EMAIL/PASSWORD`、`LIVE_ORG_SECRETARY_EMAIL/PASSWORD`、`LIVE_ORG_FOREIGN_EMAIL/PASSWORD`、`LIVE_CLUB_ID`、`LIVE_ORG_SECOND_CLUB_ID`、`LIVE_ORG_FOREIGN_CLUB_ID`。社長需可管理 A/B，兩社秘各僅有自社職務與有效社籍；第三社需確實存在且未授權。密碼僅在權限600的暫存環境檔／程序記憶體，不寫入 Repo、log 或截圖。重跑須另備明確可變更的合成 fixture；腳本會儲存社團、建立會員／社籍並授撤管理者，不可指向正式服務。
+
+## 獨立審查、限制與後續待辦
+
+獨立審查已檢查 managed 投影、scope、有效任期、非同步舊回應、dirty PATCH、409 逐欄重套及隱私。已修兩項 P2：`/me` 已知撤權但 overview 失敗時仍清舊表單；重點 active tab 不得消除 dirty 保護。修後靜態複核無未解 P1/P2，並以新瀏覽器斷言驗證。
+
+本批檔案凍結，主代理處理 Commit／Push。未建立 PR、未 merge main/develop、未部署；需要使用者另行確認。前端回退可撤銷本功能提交，無資料庫 migration／契約變更需回退。
+
+後續待辦：
+
+1. 使用者檢視功能分支並確認 PR／合併目標與部署安排；GitHub API 恢復後更新同一主要 Issue，不複製任務。
+2. 正式環境／供應商、真實帳號、郵件、資料匯入及部署驗收未執行；本地合成通過不等於正式上線。
+3. 初版不含社群連結編輯、社徽、新增社團、停復用、轉區、全角色授予／年度交接／歷史同意／完整社籍異動 UI；新模組全量串接與收藏持久化仍待辦。
+4. 未重跑全展示模式的所有瀏覽器套件、依賴安全重掃、負載／長時間到期／年度排程與真實跨裝置驗收。本次沿用現有依賴與安全政策，不把114項回歸視為整個產品安全結案。
+5. focus／visibility 自動刷新及舊 UI 儲存前的撤權預檢已靜態審查，但未分別以瀏覽器事件覆蓋；本輪撤權實測為真 API 寫入／重試拒絕及明確刷新清 UI。他社 PATCH 以403為斷言，未另比較前後版本。
+
+---
+
+# 2026-11-13 原始派工包（歷史紀錄）
+
+以下保留原始範圍、界線與候選里程碑供追溯；其中「待辦／未實作／未執行」均描述2026-11-13當時狀態，本次結果以上方2026-11-19實測為準。
+
 # R6 會員／社團／權限實際串接派工包
 
 日期：2026-11-13（Asia/Taipei）。狀態：**待辦；本輪只交付派工與交接，未執行 R6 程式實作或測試。**

@@ -11,6 +11,7 @@ import type { Club, Join, Me, Member, Page } from "./api";
 import { goToPortal, readPortalRoute, isPublicPortalRoute } from "../portalRoute";
 import "./live.css";
 import AccountSettings from "./AccountSettings";
+import OrganizationSettings from "./OrganizationSettings";
 export default function LiveWorkspace() {
   const [route, setRoute] = useState(readPortalRoute),
     [me, setMe] = useState<Me | null>(null),
@@ -28,27 +29,31 @@ export default function LiveWorkspace() {
     [page, setPage] = useState(1),
     [total, setTotal] = useState(0),
     [reviewClub, setReviewClub] = useState(""),
+    [memberClub, setMemberClub] = useState(""),
     [keyword, setKeyword] = useState(""),
     [search, setSearch] = useState(""),
     [revision, setRevision] = useState(0);
   const [accountBusy, setAccountBusy] = useState(false);
   const accountBusyRef = useRef(false);
+  const busyRef = useRef(false);
   const updateAccountBusy = useCallback((value: boolean) => {
     accountBusyRef.current = value;
     setAccountBusy(value);
   }, []);
   const dirtyRef = useRef(false);
-  const setDirty = (value: boolean) => {
+  const detailEpoch = useRef(0);
+  const setDirty = useCallback((value: boolean) => {
     dirtyRef.current = value;
-  };
+  }, []);
   const canLeave = () =>
     !accountBusyRef.current &&
-    (!dirtyRef.current || window.confirm("有尚未儲存的帳號修改，確定離開？"));
+    (!dirtyRef.current || window.confirm("有尚未儲存的修改，確定離開？"));
   const scopes = me ? reviewerClubs(me) : [];
   useEffect(() => {
     if (me && tab === "review" && !scopes.length) {
       setTab("join");
       setReviewClub("");
+      setJoins([]);
       setPage(1);
     }
     if (reviewClub && !scopes.includes(reviewClub)) {
@@ -76,6 +81,16 @@ export default function LiveWorkspace() {
     );
     if (e instanceof ApiError && e.status === 401) {
       expireSession();
+    }
+    if (e instanceof ApiError && e.status === 403) {
+      setJoins([]);
+      setDetail(null);
+      void api.me().then((current) => {
+        setMe(current);
+        setRevision((value) => value + 1);
+      }).catch((check) => {
+        if (check instanceof ApiError && check.status === 401) expireSession();
+      });
     }
   }
   useEffect(() => {
@@ -119,13 +134,19 @@ export default function LiveWorkspace() {
     };
   }, []);
   useEffect(() => {
-    if (!me || tab === "account") return;
+    if (!me) return;
+    if (tab === "account" || tab === "organization") { setLoading(false); return; }
+    if (tab === "review" && !scopes.length) return;
     let alive = true;
     setLoading(true);
     setError("");
+    setDetail(null);
+    detailEpoch.current++;
+    setJoins([]);
+    setMembers([]);
     const path =
       tab === "members"
-        ? `/members?page=${page}${search ? `&keyword=${encodeURIComponent(search)}` : ""}`
+        ? `/members?page=${page}${search ? `&keyword=${encodeURIComponent(search)}` : ""}${memberClub ? `&clubId=${encodeURIComponent(memberClub)}` : ""}`
         : `/join-applications?scope=${tab === "review" ? "club" : "self"}&page=${page}${tab === "review" ? `&clubId=${encodeURIComponent(reviewClub || scopes[0] || "")}` : ""}`;
     Promise.all([loadClubs(), api.request<Page<Member> | Page<Join>>(path)])
       .then(([c, data]) => {
@@ -144,9 +165,23 @@ export default function LiveWorkspace() {
     return () => {
       alive = false;
     };
-  }, [me, tab, page, search, reviewClub, revision]);
+  }, [me, tab, page, search, reviewClub, memberClub, revision]);
+  useEffect(() => {
+    if (!me || tab === "account") return;
+    const refreshOnReturn = () => {
+      if (accountBusyRef.current || document.visibilityState === "hidden") return;
+      void act(refresh);
+    };
+    window.addEventListener("focus", refreshOnReturn);
+    document.addEventListener("visibilitychange", refreshOnReturn);
+    return () => {
+      window.removeEventListener("focus", refreshOnReturn);
+      document.removeEventListener("visibilitychange", refreshOnReturn);
+    };
+  }, [me?.account.id, tab]);
   async function act(task: () => Promise<void>) {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     setNotice("");
@@ -155,6 +190,7 @@ export default function LiveWorkspace() {
     } catch (e) {
       fail(e);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -179,6 +215,8 @@ export default function LiveWorkspace() {
     return all;
   }
   async function refresh() {
+    setDetail(null);
+    detailEpoch.current++;
     setMe(await api.me());
     setRevision((v) => v + 1);
   }
@@ -348,7 +386,7 @@ export default function LiveWorkspace() {
               <button className="button primary" disabled={busy}>
                 {busy ? "登入中…" : "登入"}
               </button>
-              <p>本階段串接帳號、入社與名冊；其他功能仍在展示模式。</p>
+              <p>本階段串接帳號、入社、名冊與社團資料管理；其他功能仍在展示模式。</p>
             </form>
           )}
         </section>
@@ -360,14 +398,18 @@ export default function LiveWorkspace() {
               ["join", "我的入社申請"],
               ["account", "我的帳號"],
               ["members", "會員名冊"],
+              ["organization", "社團資料管理"],
               ...(scopes.length ? [["review", "社團入社審核"]] : []),
             ].map(([key, label]) => (
               <button
                 key={key}
-                disabled={accountBusy}
+                disabled={busy || accountBusy}
                 aria-current={tab === key ? "page" : undefined}
                 onClick={() => {
+                  if (key === tab) return;
                   if (!canLeave()) return;
+                  dirtyRef.current = false;
+                  detailEpoch.current++;
                   setTab(key);
                   setDetail(null);
                   setPage(1);
@@ -376,6 +418,7 @@ export default function LiveWorkspace() {
                 {label}
               </button>
             ))}
+            {tab !== "account" && <button disabled={busy || accountBusy} onClick={() => void act(refresh)}>重新整理權限</button>}
             <button
               disabled={busy || accountBusy}
               onClick={() =>
@@ -397,6 +440,7 @@ export default function LiveWorkspace() {
               登出
             </button>
           </nav>
+          {tab === "organization" && <OrganizationSettings key={me.account.id} me={me} revision={revision} onMe={setMe} onDirty={setDirty} onBusy={updateAccountBusy} onExpired={expireSession} />}
           {tab === "account" && (
             <AccountSettings
               key={me.account.id}
@@ -474,7 +518,7 @@ export default function LiveWorkspace() {
               <p>僅能審核目前獲授權社團的申請，日期不得晚於台北時間今日。</p>
             </section>
           )}
-          <section className="live-card">
+          {["join", "review", "members"].includes(tab) && <section className="live-card">
             <h2>
               {tab === "members"
                 ? "會員名冊"
@@ -504,6 +548,13 @@ export default function LiveWorkspace() {
                     搜尋
                   </button>
                 </form>
+                <label>篩選名冊社團<select value={memberClub} disabled={busy || loading} onChange={(event) => {
+                  setDetail(null);
+                  detailEpoch.current++;
+                  setMemberClub(event.target.value);
+                  setPage(1);
+                }}><option value="">全部社團</option>{clubs.map((club) => <option key={club.id} value={club.id}>{club.name}（{club.clubTypeCode}）</option>)}</select></label>
+                <button disabled={busy || loading} onClick={() => void act(refresh)}>重新整理名冊</button>
                 <p>
                   僅顯示已核准且符合資格的會員；列表不提供私人電話及 Email。
                 </p>
@@ -523,9 +574,12 @@ export default function LiveWorkspace() {
                       <button
                         disabled={busy}
                         onClick={() =>
-                          void act(async () =>
-                            setDetail(await api.request(`/members/${m.id}`)),
-                          )
+                          void act(async () => {
+                            setDetail(null);
+                            const epoch = ++detailEpoch.current;
+                            const current = await api.request<Member & { email?: string; phone?: string }>(`/members/${m.id}`);
+                            if (epoch === detailEpoch.current) setDetail(current);
+                          })
                         }
                       >
                         查看詳情
@@ -568,6 +622,9 @@ export default function LiveWorkspace() {
                       {tab === "review" && j.status === "pending" && (
                         <form
                           onSubmit={submit(async (f) => {
+                            const current = await api.me();
+                            setMe(current);
+                            if (!reviewerClubs(current).includes(j.clubId)) throw new ApiError(403, "目前已無此社團的審核權限。");
                             await api.mutate(
                               `/join-applications/${j.id}/approve`,
                               {
@@ -623,7 +680,7 @@ export default function LiveWorkspace() {
                 下一頁
               </button>
             </nav>
-          </section>
+          </section>}
         </>
       )}
       <footer>

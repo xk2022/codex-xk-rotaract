@@ -261,3 +261,33 @@ it("recovers authenticated CSRF through me after current-password rejection with
     fetcher.mock.calls.filter(([url]) => url.endsWith("contact-changes")),
   ).toHaveLength(1);
 });
+
+it("loads every server-authorized organization page", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(json({ items: [{ id: "first" }], page: 1, pageSize: 100, total: 2 }))
+    .mockResolvedValueOnce(json({ items: [{ id: "second" }], page: 2, pageSize: 100, total: 2 }));
+  const client = createApi(fetcher as typeof fetch);
+  expect((await client.managedClubs()).map((club) => club.id)).toEqual(["first", "second"]);
+  expect(fetcher.mock.calls[1][0]).toBe("/api/v1/organization-overview?pageSize=100&page=2");
+});
+it("rejects public and incomplete projections instead of making hidden contact values editable", async () => {
+  const fetcher = vi.fn().mockResolvedValue(json({ projection: "public", data: { id: "club", name: "Public" } }));
+  const client = createApi(fetcher as typeof fetch);
+  await expect(client.managedClub("club")).rejects.toMatchObject({ status: 403 });
+  fetcher.mockResolvedValueOnce(json({ projection: "managed", data: { id: "club", version: 1 } }));
+  await expect(client.managedClub("club")).rejects.toMatchObject({ status: 403 });
+});
+it("uses versioned organization PATCH without a POST key and never retries a conflict", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(json({ csrfToken: "session" }))
+    .mockResolvedValueOnce(json({ message: "Other editor changed the club" }, 409));
+  const client = createApi(fetcher as typeof fetch);
+  await client.me();
+  await expect(client.updateClub("club", { version: 4, description: "draft" })).rejects.toMatchObject({ status: 409 });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][1]).toMatchObject({
+    method: "PATCH", credentials: "same-origin", headers: { "X-CSRF-Token": "session" },
+    body: JSON.stringify({ version: 4, description: "draft" }),
+  });
+  expect(fetcher.mock.calls[1][1].headers["Idempotency-Key"]).toBeUndefined();
+});
